@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, relative } from 'node:path'
 import type { Plugin } from 'vite'
 import { type ContentDirInfo, discoverContent } from './content-utils.ts'
 
@@ -38,8 +38,9 @@ export interface ContentPluginOptions {
  *   bundles.defaultLocale      // string
  *
  * When `outFile` is set, the same module is also written to disk (using
- * absolute import paths instead of `import.meta.glob`) so it can be imported
- * from a non-Vite-aware entry point and pre-bundled by the optimizer.
+ * import paths relative to the file instead of `import.meta.glob`) so it can
+ * be imported from a non-Vite-aware entry point, and stays valid when the same
+ * project is reached under another path.
  */
 export function contentPlugin(options: ContentPluginOptions): Plugin {
   const moduleId = options.moduleId ?? 'virtual:kurikulum-content'
@@ -49,16 +50,29 @@ export function contentPlugin(options: ContentPluginOptions): Plugin {
   let info: ContentDirInfo
   let activeLocales: string[]
   let defaultLocale: string
+  let preserveSymlinks: boolean
 
   function refreshLocales() {
     const isAuto = options.locale === 'auto'
     activeLocales = isAuto ? info.locales : info.locales.includes(options.locale) ? [options.locale] : []
   }
 
-  function generate(forFile: boolean): string {
+  /** Content directory as an import prefix relative to the directory of `outFile`. */
+  function contentPathFrom(outDir: string): string {
+    // Vite resolves relative imports from the importer's real path, so a symlinked
+    // node_modules needs both ends real, unless `resolve.preserveSymlinks` is set.
+    const [from, to] = preserveSymlinks
+      ? [outDir, info.absolute]
+      : [realpathSync(outDir), realpathSync(info.absolute)]
+    const path = relative(from, to).replace(/\\/g, '/')
+    // `relative()` stays absolute between two Windows drives.
+    return isAbsolute(path) || path.startsWith('../') ? path : `./${path}`
+  }
+
+  function generate(outFile?: string): string {
     const isAuto = options.locale === 'auto'
 
-    if (isAuto && !forFile) {
+    if (isAuto && !outFile) {
       const pattern = `${info.rootRelative}/*/index.ts`
       return [
         `const eager = import.meta.glob(${JSON.stringify(pattern)}, { eager: true })`,
@@ -74,12 +88,8 @@ export function contentPlugin(options: ContentPluginOptions): Plugin {
     }
 
     const locales = isAuto ? info.locales : activeLocales
-    const lines = locales.map((loc, i) => {
-      const path = forFile
-        ? resolve(info.absolute, loc, 'index.ts')
-        : `${info.rootRelative}/${loc}/index.ts`
-      return `import * as __${i} from ${JSON.stringify(path)}`
-    })
+    const contentPath = outFile && locales.length > 0 ? contentPathFrom(dirname(outFile)) : info.rootRelative
+    const lines = locales.map((loc, i) => `import * as __${i} from ${JSON.stringify(`${contentPath}/${loc}/index.ts`)}`)
     const entries = locales.map((loc, i) => `  ${JSON.stringify(loc)}: __${i}`).join(',\n')
 
     return [
@@ -93,9 +103,9 @@ export function contentPlugin(options: ContentPluginOptions): Plugin {
   function writeOutFile() {
     if (!options.outFile) return
     const out = options.outFile
-    const next = generate(true)
     try {
       mkdirSync(dirname(out), { recursive: true })
+      const next = generate(out)
       try {
         if (readFileSync(out, 'utf-8') === next) return
       } catch {
@@ -113,6 +123,7 @@ export function contentPlugin(options: ContentPluginOptions): Plugin {
 
     configResolved(config) {
       info = discoverContent(config.root, contentDirInput)
+      preserveSymlinks = config.resolve.preserveSymlinks
       refreshLocales()
       defaultLocale = options.defaultLocale ?? activeLocales[0] ?? info.locales[0] ?? ''
 
@@ -155,7 +166,7 @@ export function contentPlugin(options: ContentPluginOptions): Plugin {
 
     load(id) {
       if (id !== resolvedId) return
-      return generate(false)
+      return generate()
     },
   }
 }

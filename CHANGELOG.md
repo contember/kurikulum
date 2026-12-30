@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Generated content module broke when the same project was reached under two
+  paths.** `node_modules/.kurikulum/content.mjs` imported each locale by an
+  absolute path, so a process that saw the project under another path got
+  imports that did not exist for it. The imports are now relative to the
+  generated file, also when `node_modules` is a symlink.
+
 ## 0.2.3
 
 ### Added
