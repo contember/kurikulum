@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import type { Plugin } from 'vite'
 import { type ContentDirInfo, discoverContent } from './content-utils.ts'
 
@@ -61,9 +61,10 @@ export function contentPlugin(options: ContentPluginOptions): Plugin {
   function contentPathFrom(outDir: string): string {
     // Vite resolves relative imports from the importer's real path, so a symlinked
     // node_modules needs both ends real, unless `resolve.preserveSymlinks` is set.
+    // A symlinked content directory stays a link: its target may lie outside the project.
     const [from, to] = preserveSymlinks
       ? [outDir, info.absolute]
-      : [realpathSync(outDir), realpathSync(info.absolute)]
+      : [realpathSync(outDir), join(realpathSync(dirname(info.absolute)), basename(info.absolute))]
     const path = relative(from, to).replace(/\\/g, '/')
     // `relative()` stays absolute between two Windows drives.
     return isAbsolute(path) || path.startsWith('../') ? path : `./${path}`

@@ -105,6 +105,20 @@ describe('contentPlugin outFile', () => {
     })
   }
 
+  it('resolves under a second path when the content directory is a symlink out of the project', async () => {
+    const first = join(tmpDir, 'first')
+    const second = join(tmpDir, 'other/depth/second')
+    createCourse(first)
+    renameSync(join(first, 'src/content'), join(tmpDir, 'shared'))
+    symlinkSync(join(tmpDir, 'shared'), join(first, 'src/content'))
+
+    await generate(first)
+    await expectResolves(first)
+
+    remount(first, second)
+    await expectResolves(second)
+  })
+
   it('writes a ./ prefix when the content lies beside the file', async () => {
     createCourse(tmpDir)
     const outFile = join(tmpDir, 'src/content.mjs')
